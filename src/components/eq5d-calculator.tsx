@@ -1,16 +1,16 @@
 "use client"
 
-import React, { useState, useEffect } from 'react';
-import { Card, CardHeader, CardTitle, CardContent, CardFooter } from "@/components/ui/card";
+import React, { useState, useEffect, useCallback } from 'react';
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Save, FileBarChart, Trash2, Heart, Loader2 } from "lucide-react";
+import { Save, FileBarChart, RefreshCcw, Heart, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { saveToGoogleSheets } from "@/app/actions/google-sheets";
+import { saveToGoogleSheets, getHistoryFromGoogleSheets } from "@/app/actions/google-sheets";
 import { 
   EQ5DDimensions, 
   EQ5DRecord, 
@@ -24,6 +24,7 @@ export default function EQ5DCalculator() {
   const { toast } = useToast();
   const [patientName, setPatientName] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [dimensions, setDimensions] = useState<EQ5DDimensions>({
     mobility: 1,
     selfCare: 1,
@@ -33,16 +34,24 @@ export default function EQ5DCalculator() {
   });
   const [history, setHistory] = useState<EQ5DRecord[]>([]);
 
-  useEffect(() => {
-    const saved = localStorage.getItem("eq5d_history");
-    if (saved) {
-      try {
-        setHistory(JSON.parse(saved));
-      } catch (e) {
-        console.error("Failed to parse history", e);
-      }
+  const fetchHistory = useCallback(async (silent = false) => {
+    if (!silent) setIsLoadingHistory(true);
+    const result = await getHistoryFromGoogleSheets();
+    if (result.success) {
+      setHistory(result.data);
+    } else if (!silent) {
+      toast({
+        variant: "destructive",
+        title: "โหลดข้อมูลไม่สำเร็จ",
+        description: result.message || "ไม่สามารถเชื่อมต่อ Google Sheets ได้",
+      });
     }
-  }, []);
+    setIsLoadingHistory(false);
+  }, [toast]);
+
+  useEffect(() => {
+    fetchHistory();
+  }, [fetchHistory]);
 
   const handleDimensionChange = (dim: keyof EQ5DDimensions, value: string) => {
     setDimensions(prev => ({
@@ -66,8 +75,7 @@ export default function EQ5DCalculator() {
 
     setIsSaving(true);
 
-    const newRecord: EQ5DRecord = {
-      id: Date.now().toString(),
+    const newRecord = {
       timestamp: new Date().toLocaleString('th-TH'),
       patientName,
       code: healthCode,
@@ -76,17 +84,12 @@ export default function EQ5DCalculator() {
     };
 
     try {
-      console.log('Triggering save operation...');
       const result = await saveToGoogleSheets(newRecord);
       
       if (result.success) {
-        const newHistory = [newRecord, ...history];
-        setHistory(newHistory);
-        localStorage.setItem("eq5d_history", JSON.stringify(newHistory));
-
         toast({
           title: "บันทึกสำเร็จ",
-          description: "ข้อมูลถูกบันทึกลง Google Sheets และประวัติส่วนตัวแล้ว",
+          description: "ข้อมูลถูกบันทึกลง Google Sheets แล้ว",
         });
 
         setPatientName("");
@@ -97,8 +100,10 @@ export default function EQ5DCalculator() {
           painDiscomfort: 1,
           anxietyDepression: 1,
         });
+        
+        // Refresh history after save
+        fetchHistory(true);
       } else {
-        console.error('Save failed:', result.message);
         toast({
           variant: "destructive",
           title: "บันทึกล้มเหลว",
@@ -106,7 +111,6 @@ export default function EQ5DCalculator() {
         });
       }
     } catch (err: any) {
-      console.error('Component Error:', err);
       toast({
         variant: "destructive",
         title: "เกิดข้อผิดพลาด",
@@ -129,17 +133,6 @@ export default function EQ5DCalculator() {
     generateCSV(history);
   };
 
-  const handleClear = () => {
-    if (confirm("ต้องการลบประวัติทั้งหมดในเครื่องนี้หรือไม่?")) {
-      setHistory([]);
-      localStorage.removeItem("eq5d_history");
-      toast({
-        title: "ลบประวัติสำเร็จ",
-        description: "ประวัติในเครื่องถูกล้างแล้ว",
-      });
-    }
-  };
-
   return (
     <div className="max-w-4xl mx-auto p-4 space-y-8 pb-12">
       <header className="text-center space-y-2 py-6">
@@ -147,7 +140,7 @@ export default function EQ5DCalculator() {
           <Heart className="text-primary fill-primary" />
           EQ5D Pal
         </h1>
-        <p className="text-muted-foreground">แบบประเมินสุขภาพ EQ-5D-5L อย่างง่าย</p>
+        <p className="text-muted-foreground">แบบประเมินสุขภาพ EQ-5D-5L อย่างง่าย (เชื่อมต่อ Google Sheets)</p>
       </header>
 
       <Card className="shadow-lg border-primary/20 overflow-hidden">
@@ -236,24 +229,20 @@ export default function EQ5DCalculator() {
               {isSaving ? <Loader2 className="w-6 h-6 animate-spin" /> : <Save className="w-6 h-6" />}
               {isSaving ? 'กำลังบันทึก...' : 'บันทึกข้อมูล'}
             </Button>
-            {isSaving && (
-              <p className="text-xs text-muted-foreground animate-pulse">
-                กำลังส่งข้อมูลไปยัง Google Sheets...
-              </p>
-            )}
           </div>
         </Card>
       </div>
 
       <Card className="shadow-lg">
         <CardHeader className="flex flex-row items-center justify-between border-b bg-muted/20">
-          <CardTitle className="text-xl">ประวัติการประเมิน (Local History)</CardTitle>
+          <CardTitle className="text-xl">ประวัติจาก Google Sheets</CardTitle>
           <div className="flex gap-2">
+            <Button variant="outline" size="sm" className="gap-2" onClick={() => fetchHistory()} disabled={isLoadingHistory}>
+              {isLoadingHistory ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCcw className="w-4 h-4" />}
+              รีเฟรช
+            </Button>
             <Button variant="outline" size="sm" className="gap-2" onClick={handleExport}>
               <FileBarChart className="w-4 h-4" /> ส่งออก CSV
-            </Button>
-            <Button variant="destructive" size="sm" className="gap-2" onClick={handleClear}>
-              <Trash2 className="w-4 h-4" /> ล้างทั้งหมด
             </Button>
           </div>
         </CardHeader>
@@ -269,20 +258,27 @@ export default function EQ5DCalculator() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {history.length === 0 ? (
+                {isLoadingHistory && history.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={4} className="h-32 text-center">
+                      <Loader2 className="w-8 h-8 animate-spin mx-auto text-primary" />
+                      <p className="mt-2 text-muted-foreground">กำลังโหลดข้อมูล...</p>
+                    </TableCell>
+                  </TableRow>
+                ) : history.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={4} className="h-32 text-center text-muted-foreground">
-                      ไม่มีข้อมูลประวัติ
+                      ไม่พบข้อมูลใน Google Sheets
                     </TableCell>
                   </TableRow>
                 ) : (
-                  history.map((record) => (
-                    <TableRow key={record.id}>
+                  history.map((record, idx) => (
+                    <TableRow key={idx}>
                       <TableCell className="text-xs text-muted-foreground">{record.timestamp}</TableCell>
                       <TableCell className="font-medium">{record.patientName}</TableCell>
                       <TableCell className="text-center font-mono">{record.code}</TableCell>
-                      <TableCell className={`text-right ${getScoreColor(record.score)}`}>
-                        {record.score.toFixed(3)}
+                      <TableCell className={`text-right ${getScoreColor(Number(record.score))}`}>
+                        {Number(record.score).toFixed(3)}
                       </TableCell>
                     </TableRow>
                   ))
