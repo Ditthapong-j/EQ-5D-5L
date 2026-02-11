@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Save, FileBarChart, Trash2, Heart, Loader2 } from "lucide-react";
+import { Save, FileBarChart, Trash2, Heart, Loader2, AlertCircle } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { saveToGoogleSheets } from "@/app/actions/google-sheets";
 import { 
@@ -75,44 +75,45 @@ export default function EQ5DCalculator() {
       ...dimensions
     };
 
-    // 1. บันทึก LocalStorage (Always backup)
-    const newHistory = [newRecord, ...history];
-    setHistory(newHistory);
-    localStorage.setItem("eq5d_history", JSON.stringify(newHistory));
-
-    // 2. ส่งข้อมูลไป Google Sheets
     try {
+      // 1. ส่งข้อมูลไป Google Sheets
       const result = await saveToGoogleSheets(newRecord);
       
       if (result.success) {
+        // 2. ถ้าสำเร็จค่อยบันทึก LocalHistory
+        const newHistory = [newRecord, ...history];
+        setHistory(newHistory);
+        localStorage.setItem("eq5d_history", JSON.stringify(newHistory));
+
         toast({
           title: "บันทึกสำเร็จ",
-          description: "บันทึกข้อมูลลงในระบบและ Google Sheets แล้ว",
+          description: "บันทึกข้อมูลลงใน Google Sheets และประวัติการประเมินแล้ว",
+        });
+
+        // Reset form
+        setPatientName("");
+        setDimensions({
+          mobility: 1,
+          selfCare: 1,
+          usualActivities: 1,
+          painDiscomfort: 1,
+          anxietyDepression: 1,
         });
       } else {
         toast({
           variant: "destructive",
-          title: "บันทึกสำเร็จ (เฉพาะเครื่องนี้)",
-          description: "บันทึกในเครื่องแล้ว แต่ยังไม่ได้ส่งไป Google Sheets (ยังไม่ได้ตั้งค่า Webhook)",
+          title: "ไม่สามารถส่งข้อมูลได้",
+          description: result.message || "เกิดข้อผิดพลาดในการเชื่อมต่อกับ Google Sheets",
         });
       }
-    } catch (err) {
+    } catch (err: any) {
       toast({
         variant: "destructive",
-        title: "เกิดข้อผิดพลาดในการส่งข้อมูล",
-        description: "บันทึกข้อมูลในเครื่องเรียบร้อยแล้ว",
+        title: "เกิดข้อผิดพลาดร้ายแรง",
+        description: err.message || "ไม่สามารถติดต่อ Server ได้",
       });
     } finally {
       setIsSaving(false);
-      // Reset form
-      setPatientName("");
-      setDimensions({
-        mobility: 1,
-        selfCare: 1,
-        usualActivities: 1,
-        painDiscomfort: 1,
-        anxietyDepression: 1,
-      });
     }
   };
 
@@ -235,6 +236,11 @@ export default function EQ5DCalculator() {
               {isSaving ? <Loader2 className="w-6 h-6 animate-spin" /> : <Save className="w-6 h-6" />}
               {isSaving ? 'กำลังบันทึก...' : 'บันทึกข้อมูล'}
             </Button>
+            {isSaving && (
+              <p className="text-xs text-muted-foreground animate-pulse">
+                กำลังส่งข้อมูลไปยัง Google Sheets...
+              </p>
+            )}
           </div>
         </Card>
       </div>
