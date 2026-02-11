@@ -1,0 +1,11 @@
+
+{
+  "placeholderImages": [
+    {
+      "id": "health-bg",
+      "description": "Clean medical background",
+      "imageUrl": "https://picsum.photos/seed/health1/1200/600",
+      "imageHint": "medical clean"
+    }
+  ]
+}
