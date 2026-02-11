@@ -8,7 +8,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Save, FileBarChart, Trash2, Heart } from "lucide-react";
+import { Save, FileBarChart, Trash2, Heart, Loader2 } from "lucide-react";
+import { useToast } from "@/hooks/use-toast";
+import { saveToGoogleSheets } from "@/app/actions/google-sheets";
 import { 
   EQ5DDimensions, 
   EQ5DRecord, 
@@ -19,7 +21,9 @@ import {
 } from "@/lib/eq5d-utils";
 
 export default function EQ5DCalculator() {
+  const { toast } = useToast();
   const [patientName, setPatientName] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
   const [dimensions, setDimensions] = useState<EQ5DDimensions>({
     mobility: 1,
     selfCare: 1,
@@ -50,11 +54,17 @@ export default function EQ5DCalculator() {
   const healthCode = `${dimensions.mobility}${dimensions.selfCare}${dimensions.usualActivities}${dimensions.painDiscomfort}${dimensions.anxietyDepression}`;
   const currentScore = calculateUtilityScore(dimensions);
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!patientName.trim()) {
-      alert("กรุณากรอกชื่อผู้ป่วย");
+      toast({
+        variant: "destructive",
+        title: "กรุณากรอกข้อมูล",
+        description: "กรุณากรอกชื่อผู้ป่วยก่อนบันทึก",
+      });
       return;
     }
+
+    setIsSaving(true);
 
     const newRecord: EQ5DRecord = {
       id: Date.now().toString(),
@@ -65,33 +75,67 @@ export default function EQ5DCalculator() {
       ...dimensions
     };
 
+    // 1. บันทึก LocalStorage (Always backup)
     const newHistory = [newRecord, ...history];
     setHistory(newHistory);
     localStorage.setItem("eq5d_history", JSON.stringify(newHistory));
-    
-    // Reset form
-    setPatientName("");
-    setDimensions({
-      mobility: 1,
-      selfCare: 1,
-      usualActivities: 1,
-      painDiscomfort: 1,
-      anxietyDepression: 1,
-    });
+
+    // 2. ส่งข้อมูลไป Google Sheets
+    try {
+      const result = await saveToGoogleSheets(newRecord);
+      
+      if (result.success) {
+        toast({
+          title: "บันทึกสำเร็จ",
+          description: "บันทึกข้อมูลลงในระบบและ Google Sheets แล้ว",
+        });
+      } else {
+        toast({
+          variant: "destructive",
+          title: "บันทึกสำเร็จ (เฉพาะเครื่องนี้)",
+          description: "บันทึกในเครื่องแล้ว แต่ยังไม่ได้ส่งไป Google Sheets (ยังไม่ได้ตั้งค่า Webhook)",
+        });
+      }
+    } catch (err) {
+      toast({
+        variant: "destructive",
+        title: "เกิดข้อผิดพลาดในการส่งข้อมูล",
+        description: "บันทึกข้อมูลในเครื่องเรียบร้อยแล้ว",
+      });
+    } finally {
+      setIsSaving(false);
+      // Reset form
+      setPatientName("");
+      setDimensions({
+        mobility: 1,
+        selfCare: 1,
+        usualActivities: 1,
+        painDiscomfort: 1,
+        anxietyDepression: 1,
+      });
+    }
   };
 
   const handleExport = () => {
     if (history.length === 0) {
-      alert("ไม่มีข้อมูลที่จะส่งออก");
+      toast({
+        variant: "destructive",
+        title: "ไม่พบข้อมูล",
+        description: "ไม่มีข้อมูลที่จะส่งออก",
+      });
       return;
     }
     generateCSV(history);
   };
 
   const handleClear = () => {
-    if (confirm("ต้องการลบประวัติทั้งหมดหรือไม่?")) {
+    if (confirm("ต้องการลบประวัติทั้งหมดในเครื่องนี้หรือไม่?")) {
       setHistory([]);
       localStorage.removeItem("eq5d_history");
+      toast({
+        title: "ลบประวัติสำเร็จ",
+        description: "ประวัติในเครื่องถูกล้างแล้ว",
+      });
     }
   };
 
@@ -119,6 +163,7 @@ export default function EQ5DCalculator() {
               placeholder="กรอกชื่อหรือหมายเลขโรงพยาบาล" 
               value={patientName}
               onChange={(e) => setPatientName(e.target.value)}
+              disabled={isSaving}
               className="bg-accent/30 border-primary/20 focus:ring-primary"
             />
           </div>
@@ -135,37 +180,42 @@ export default function EQ5DCalculator() {
               icon="🚶" 
               label="การเคลื่อนไหว (Mobility)" 
               value={dimensions.mobility.toString()}
+              disabled={isSaving}
               onChange={(val) => handleDimensionChange('mobility', val)}
             />
             <DimensionSelect 
               icon="🛁" 
               label="การดูแลตนเอง (Self-care)" 
               value={dimensions.selfCare.toString()}
+              disabled={isSaving}
               onChange={(val) => handleDimensionChange('selfCare', val)}
             />
             <DimensionSelect 
               icon="🧹" 
               label="กิจกรรมที่ทำเป็นประจำ (Usual Activities)" 
               value={dimensions.usualActivities.toString()}
+              disabled={isSaving}
               onChange={(val) => handleDimensionChange('usualActivities', val)}
             />
             <DimensionSelect 
               icon="🤕" 
               label="ความเจ็บปวด/ไม่สบายตัว (Pain/Discomfort)" 
               value={dimensions.painDiscomfort.toString()}
+              disabled={isSaving}
               onChange={(val) => handleDimensionChange('painDiscomfort', val)}
             />
             <DimensionSelect 
               icon="🧠" 
               label="ความวิตกกังวล/ซึมเศร้า (Anxiety/Depression)" 
               value={dimensions.anxietyDepression.toString()}
+              disabled={isSaving}
               onChange={(val) => handleDimensionChange('anxietyDepression', val)}
             />
           </CardContent>
         </Card>
 
         <Card className="shadow-md flex flex-col justify-center items-center text-center p-8 bg-gradient-to-br from-white to-primary/5">
-          <div className="space-y-6">
+          <div className="space-y-6 w-full">
             <div className="space-y-1">
               <p className="text-sm font-medium uppercase tracking-wider text-muted-foreground">Health State Code</p>
               <p className="text-5xl font-mono font-bold text-secondary">{healthCode}</p>
@@ -180,8 +230,10 @@ export default function EQ5DCalculator() {
               size="lg" 
               className="w-full h-14 text-lg font-semibold gap-2 shadow-lg hover:scale-[1.02] transition-transform" 
               onClick={handleSave}
+              disabled={isSaving}
             >
-              <Save className="w-6 h-6" /> บันทึกข้อมูล
+              {isSaving ? <Loader2 className="w-6 h-6 animate-spin" /> : <Save className="w-6 h-6" />}
+              {isSaving ? 'กำลังบันทึก...' : 'บันทึกข้อมูล'}
             </Button>
           </div>
         </Card>
@@ -189,7 +241,7 @@ export default function EQ5DCalculator() {
 
       <Card className="shadow-lg">
         <CardHeader className="flex flex-row items-center justify-between border-b bg-muted/20">
-          <CardTitle className="text-xl">ประวัติการประเมิน</CardTitle>
+          <CardTitle className="text-xl">ประวัติการประเมิน (Local History)</CardTitle>
           <div className="flex gap-2">
             <Button variant="outline" size="sm" className="gap-2" onClick={handleExport}>
               <FileBarChart className="w-4 h-4" /> ส่งออก CSV
@@ -238,14 +290,14 @@ export default function EQ5DCalculator() {
   );
 }
 
-function DimensionSelect({ icon, label, value, onChange }: { icon: string, label: string, value: string, onChange: (v: string) => void }) {
+function DimensionSelect({ icon, label, value, onChange, disabled }: { icon: string, label: string, value: string, onChange: (v: string) => void, disabled?: boolean }) {
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2">
         <span className="text-2xl">{icon}</span>
         <Label className="text-sm font-medium">{label}</Label>
       </div>
-      <Select value={value} onValueChange={onChange}>
+      <Select value={value} onValueChange={onChange} disabled={disabled}>
         <SelectTrigger className="w-full bg-accent/20 border-primary/10">
           <SelectValue placeholder="เลือก..." />
         </SelectTrigger>
