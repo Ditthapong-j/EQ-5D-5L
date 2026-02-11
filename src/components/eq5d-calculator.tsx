@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Save, FileBarChart, Trash2, Heart, Loader2, AlertCircle } from "lucide-react";
+import { Save, FileBarChart, Trash2, Heart, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { saveToGoogleSheets } from "@/app/actions/google-sheets";
 import { 
@@ -76,21 +76,19 @@ export default function EQ5DCalculator() {
     };
 
     try {
-      // 1. ส่งข้อมูลไป Google Sheets
+      console.log('Triggering save operation...');
       const result = await saveToGoogleSheets(newRecord);
       
       if (result.success) {
-        // 2. ถ้าสำเร็จค่อยบันทึก LocalHistory
         const newHistory = [newRecord, ...history];
         setHistory(newHistory);
         localStorage.setItem("eq5d_history", JSON.stringify(newHistory));
 
         toast({
           title: "บันทึกสำเร็จ",
-          description: "บันทึกข้อมูลลงใน Google Sheets และประวัติการประเมินแล้ว",
+          description: "ข้อมูลถูกบันทึกลง Google Sheets และประวัติส่วนตัวแล้ว",
         });
 
-        // Reset form
         setPatientName("");
         setDimensions({
           mobility: 1,
@@ -100,17 +98,19 @@ export default function EQ5DCalculator() {
           anxietyDepression: 1,
         });
       } else {
+        console.error('Save failed:', result.message);
         toast({
           variant: "destructive",
-          title: "ไม่สามารถส่งข้อมูลได้",
-          description: result.message || "เกิดข้อผิดพลาดในการเชื่อมต่อกับ Google Sheets",
+          title: "บันทึกล้มเหลว",
+          description: result.message || "เกิดข้อผิดพลาดในการติดต่อ Google Sheets",
         });
       }
     } catch (err: any) {
+      console.error('Component Error:', err);
       toast({
         variant: "destructive",
-        title: "เกิดข้อผิดพลาดร้ายแรง",
-        description: err.message || "ไม่สามารถติดต่อ Server ได้",
+        title: "เกิดข้อผิดพลาด",
+        description: err.message || "ไม่สามารถเชื่อมต่อระบบได้",
       });
     } finally {
       setIsSaving(false);

@@ -3,80 +3,85 @@
 /**
  * @fileOverview Server action สำหรับส่งข้อมูลไปยัง Google Sheets
  * 
- * วิธีการตั้งค่า:
- * 1. ใน Google Sheets ไปที่ Extensions > Apps Script
- * 2. วางโค้ด gs (ดูด้านล่าง) แล้วกด Save
- * 3. กดปุ่ม 'Deploy' > 'New Deployment'
- * 4. เลือกประเภทเป็น 'Web App'
- * 5. ตั้งค่า 'Execute as' เป็น 'Me' และ 'Who has access' เป็น 'Anyone' (สำคัญมาก)
- * 6. Copy 'Web App URL' มาวางที่ WEBHOOK_URL ด้านล่างนี้
+ * วิธีการตรวจสอบหากข้อมูลไม่เข้า:
+ * 1. ใน Google Apps Script ให้ไปที่เมนู "Executions" (รูปนาฬิกาด้านซ้าย)
+ * 2. ดูว่ามีการเรียกใช้งานที่ "Failed" หรือไม่
+ * 3. ตรวจสอบว่า "Who has access" ตั้งเป็น "Anyone" และ "Execute as" เป็น "Me" หรือยัง
+ * 4. สำคัญ: ทุกครั้งที่มีการแก้ไขโค้ด GS ต้องกด "Deploy" > "New Deployment" เพื่อให้ได้ URL ใหม่
  */
 
 export async function saveToGoogleSheets(data: any) {
   // นำ URL ที่ได้จากขั้นตอนการ Deploy Web App มาใส่ที่นี่
   const WEBHOOK_URL = 'https://script.google.com/macros/s/AKfycbw30urXgUwc7z2cY2Ie3E2GdQtXjnISK9H3P9pkQAnOpN19CVng8nICUvpbmU7IEp4efQ/exec';
 
-  // ตรวจสอบว่าผู้ใช้เปลี่ยน URL หรือยัง
   if (!WEBHOOK_URL || WEBHOOK_URL.includes('YOUR_WEBHOOK_URL')) {
-    console.error('Google Sheets Webhook URL is not configured.');
-    return { success: false, message: 'ยังไม่ได้ตั้งค่า Webhook URL ในไฟล์ src/app/actions/google-sheets.ts' };
+    return { success: false, message: 'กรุณาตั้งค่า Webhook URL ในไฟล์ src/app/actions/google-sheets.ts' };
   }
 
   try {
-    console.log('Sending data to Google Sheets:', WEBHOOK_URL);
+    console.log('Sending data to Google Sheets...');
 
+    // ใช้ fetch โดยไม่กำหนด Content-Type บางครั้ง Google Script จัดการได้ดีกว่า
     const response = await fetch(WEBHOOK_URL, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json',
+        'Content-Type': 'text/plain;charset=utf-8',
       },
       body: JSON.stringify(data),
-      // สำคัญ: Google Apps Script มักจะมีการ Redirect (302)
-      redirect: 'follow',
+      redirect: 'follow', // จำเป็นมากเพราะ Google Script มีการ Redirect
+      cache: 'no-store'
     });
 
     const resultText = await response.text();
     console.log('Google Sheets Response Status:', response.status);
-    console.log('Google Sheets Response Body:', resultText);
+    console.log('Google Sheets Response Text:', resultText);
 
-    if (!response.ok) {
-      throw new Error(`Google Sheets responded with status: ${response.status}`);
+    if (response.status >= 400) {
+      throw new Error(`Google Sheets Error: ${response.status} - ${resultText}`);
     }
 
-    return { success: true };
+    // Google Apps Script มักจะตอบกลับเป็น "Success" หรือ HTML (หากติด Login)
+    if (resultText.includes('Success')) {
+      return { success: true };
+    } else if (resultText.includes('Error')) {
+      return { success: false, message: resultText };
+    }
+
+    // กรณีอื่นๆ ให้ถือว่าสำเร็จหาก Status 200 (บางครั้งอาจได้ HTML ตอบกลับแต่บันทึกเข้า)
+    return { success: response.ok };
   } catch (error: any) {
-    console.error('Error saving to Google Sheets:', error);
+    console.error('Google Sheets Action Error:', error);
     return { 
       success: false, 
-      message: error.message || 'เกิดข้อผิดพลาดในการเชื่อมต่อ Google Sheets' 
+      message: `ไม่สามารถส่งข้อมูลได้: ${error.message}` 
     };
   }
 }
 
 /**
- * โค้ดสำหรับ Google Apps Script (doPost):
+ * โค้ดสำหรับ Google Apps Script (GS) ที่แนะนำให้ใช้:
  * 
  * function doPost(e) {
  *   try {
- *     var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+ *     var ss = SpreadsheetApp.getActiveSpreadsheet();
+ *     var sheet = ss.getSheets()[0]; // เลือก Sheet แรก
  *     var data = JSON.parse(e.postData.contents);
  *     
  *     sheet.appendRow([
- *       new Date(), // วันเวลาที่บันทึก
- *       data.timestamp,
- *       data.patientName,
- *       data.code,
- *       data.score,
- *       data.mobility,
- *       data.selfCare,
- *       data.usualActivities,
- *       data.painDiscomfort,
- *       data.anxietyDepression
+ *       new Date(), // วันที่บันทึกอัตโนมัติ
+ *       data.patientName || "N/A",
+ *       data.code || "N/A",
+ *       data.score || 0,
+ *       data.mobility || 1,
+ *       data.selfCare || 1,
+ *       data.usualActivities || 1,
+ *       data.painDiscomfort || 1,
+ *       data.anxietyDepression || 1
  *     ]);
  *     
  *     return ContentService.createTextOutput("Success").setMimeType(ContentService.MimeType.TEXT);
  *   } catch(err) {
- *     return ContentService.createTextOutput("Error: " + err.message).setMimeType(ContentService.MimeType.TEXT);
+ *     return ContentService.createTextOutput("Error: " + err.toString()).setMimeType(ContentService.MimeType.TEXT);
  *   }
  * }
  */
